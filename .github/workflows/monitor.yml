@@ -1,0 +1,113 @@
+name: Monitor de ofertas
+
+# GitHub ejecuta cron en UTC; el TZ de cada step ajusta la ventana de fechas
+# a la hora de Argentina (UTC-3). Fuera del 7 al 31 de diciembre no se
+# instala nada ni se hacen peticiones: el costo es casi cero.
+on:
+  schedule:
+    - cron: '*/10 * * * *'
+  workflow_dispatch:
+    inputs:
+      force:
+        description: 'Forzar revisión aunque no estemos en diciembre (para probar)'
+        type: boolean
+        default: false
+
+concurrency:
+  group: monitor-ofertas
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+jobs:
+  monitor:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+
+    steps:
+      # Va PRIMERO: evita pagar instalación de dependencias fuera de temporada.
+      - name: Verificar ventana de fechas
+        id: window
+        env:
+          TZ: America/Argentina/Buenos_Aires
+        run: |
+          month=$(date +%-m)
+          day=$(date +%-d)
+          if [ "${{ inputs.force }}" = "true" ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+            echo "Forzado manualmente (${month}/${day})."
+            exit 0
+          fi
+          if [ "$month" = "12" ] && [ "$day" -ge 7 ]; then
+            echo "active=true" >> "$GITHUB_OUTPUT"
+            echo "Dentro de la ventana (${month}/${day})."
+          else
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "Fuera de ventana (${month}/${day}): sin peticiones."
+          fi
+
+      - name: Descargar código
+        if: steps.window.outputs.active == 'true'
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Instalar Python
+        if: steps.window.outputs.active == 'true'
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+          cache: pip
+
+      - name: Instalar dependencias
+        if: steps.window.outputs.active == 'true'
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt
+          python -m playwright install --with-deps chromium
+
+      - name: Restaurar URLs ya notificadas
+        if: steps.window.outputs.active == 'true'
+        run: |
+          git fetch origin monitor-state || true
+          if git rev-parse --verify origin/monitor-state >/dev/null 2>&1; then
+            git checkout origin/monitor-state -- notified.json || echo '[]' > notified.json
+            echo "Estado previo restaurado."
+          else
+            echo '[]' > notified.json
+            echo "Estado inicial creado."
+          fi
+
+      - name: Revisar ofertas
+        if: steps.window.outputs.active == 'true'
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          TELEGRAM_CHAT_ID: ${{ secrets.TELEGRAM_CHAT_ID }}
+          STORE_URL: ${{ secrets.STORE_URL }}
+          MONITOR_STATE_FILE: notified.json
+          TZ: America/Argentina/Buenos_Aires
+        run: |
+          FLAGS="--once"
+          if [ "${{ inputs.force }}" = "true" ]; then FLAGS="$FLAGS --force"; fi
+          python monitor.py $FLAGS
+
+      - name: Guardar URLs notificadas
+        if: always() && steps.window.outputs.active == 'true'
+        run: |
+          parent=$(git rev-parse --verify origin/monitor-state 2>/dev/null || echo "")
+          if [ -n "$parent" ] && git cat-file -e "$parent:notified.json" 2>/dev/null; then
+            git show "$parent:notified.json" > /tmp/notified-old.json
+            if cmp -s /tmp/notified-old.json notified.json; then
+              echo "Sin cambios en el estado."
+              exit 0
+            fi
+          fi
+          git add notified.json
+          tree=$(git write-tree)
+          if [ -n "$parent" ]; then
+            commit=$(git -c user.name='monitor-bot' -c user.email='monitor@users.noreply.github.com' commit-tree "$tree" -p "$parent" -m "Actualizar estado $GITHUB_RUN_ID")
+          else
+            commit=$(git -c user.name='monitor-bot' -c user.email='monitor@users.noreply.github.com' commit-tree "$tree" -m "Crear estado $GITHUB_RUN_ID")
+          fi
+          git push origin "$commit:refs/heads/monitor-state"
