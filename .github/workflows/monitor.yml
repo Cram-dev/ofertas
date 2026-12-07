@@ -49,13 +49,13 @@ jobs:
 
       - name: Descargar código
         if: steps.window.outputs.active == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v6
         with:
           fetch-depth: 0
 
       - name: Instalar Python
         if: steps.window.outputs.active == 'true'
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@v6
         with:
           python-version: '3.12'
           cache: pip
