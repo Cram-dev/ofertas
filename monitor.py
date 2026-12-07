@@ -96,10 +96,20 @@ def timestamp() -> str:
     return datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
 
-def is_monitoring_season(today: date | None = None) -> bool:
-    """True sólo entre el 7 y el 31 de diciembre del año en curso."""
+# Último día en que el monitor puede funcionar. Pasada esa fecha se detiene.
+SEASON_END_DATE = date(2026, 12, 31)
+
+
+def is_after_monitoring_season(today: date | None = None) -> bool:
+    """True cuando ya pasó el 31/12/2026: no se reanuda nunca más."""
     today = today or date.today()
-    return today.month == 12 and 7 <= today.day <= 31
+    return today > SEASON_END_DATE
+
+
+def is_monitoring_season(today: date | None = None) -> bool:
+    """True sólo entre el 7 y el 31 de diciembre de 2026 (inclusive)."""
+    today = today or date.today()
+    return today <= SEASON_END_DATE and today.month == 12 and 7 <= today.day <= 31
 
 
 def normalize_number(value: str) -> Decimal | None:
@@ -345,6 +355,14 @@ async def run(force: bool = False, once: bool = False) -> None:
     print(f"[{timestamp()}] Telegram: {'activado' if telegram_on else 'desactivado'}.", flush=True)
 
     while True:
+        if not force and is_after_monitoring_season():
+            print(
+                f"[{timestamp()}] 🛑 Temporada finalizada el "
+                f"{SEASON_END_DATE.isoformat()}. El monitor se detiene definitivamente.",
+                flush=True,
+            )
+            return
+
         if not force and not is_monitoring_season():
             print(
                 f"[{timestamp()}] ⏸ Fuera del período activo (7 al 31 de diciembre). "
@@ -372,7 +390,7 @@ async def run(force: bool = False, once: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="Monitor de ofertas de supportoficial.com")
+    parser = argparse.ArgumentParser(description="Monitor de ofertas de xxxxxxxx.com")
     parser.add_argument(
         "--force",
         action="store_true",
