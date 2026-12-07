@@ -39,6 +39,11 @@ jobs:
             echo "Forzado manualmente (${month}/${day})."
             exit 0
           fi
+          if [ "$(date +%Y%m%d)" -gt 20261231 ]; then
+            echo "active=false" >> "$GITHUB_OUTPUT"
+            echo "Temporada 2026 finalizada: el monitor no se reanuda."
+            exit 0
+          fi
           if [ "$month" = "12" ] && [ "$day" -ge 7 ]; then
             echo "active=true" >> "$GITHUB_OUTPUT"
             echo "Dentro de la ventana (${month}/${day})."
